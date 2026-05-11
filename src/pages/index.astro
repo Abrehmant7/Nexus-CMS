@@ -1,0 +1,220 @@
+---
+import Layout from '../layouts/Layout.astro';
+import connectDB from '../lib/db.js';
+import { Blog } from '../models/Blog.js';
+import { Category } from '../models/Category.js';
+import { User } from '../models/User.js';
+
+// Connect to MongoDB
+await connectDB();
+
+// Fetch data
+let blogs = [];
+let categories = [];
+
+try {
+    blogs = await Blog.find().populate('owner_id category_id').lean().exec() || [];
+    categories = await Category.find({ parent_id: null }).lean().exec() || [];
+} catch (e) {
+    console.error("DB Fetch Error:", e);
+}
+---
+
+<Layout title="NexusCMS | Modern Blogging Platform">
+    <!-- Hero Section (Glassmorphic Split) -->
+    <div class="relative pt-20 pb-24 sm:pt-28 sm:pb-32 overflow-hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                
+                <!-- Left: Content -->
+                <div class="text-center lg:text-left">
+                    <h1 class="text-5xl md:text-7xl font-black text-slate-800 tracking-tight mb-6 drop-shadow-sm">
+                        Publishing for the <br class="hidden lg:block"/>
+                        <span class="bg-clip-text text-transparent bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-800">modern web</span>
+                    </h1>
+                    <p class="mt-6 text-lg sm:text-xl text-slate-600 max-w-2xl mx-auto lg:mx-0 font-medium leading-relaxed">
+                        A next-generation content management system built with advanced database architectures. Threaded discussions, multi-format posts, and dynamic moderation.
+                    </p>
+                    <div class="mt-10 flex flex-col sm:flex-row justify-center lg:justify-start gap-4">
+                        <a href="#explore" class="px-8 py-4 bg-emerald-600 text-white rounded-2xl font-bold hover:bg-emerald-500 hover:shadow-[0_8px_30px_rgb(16,185,129,0.3)] transition-all transform hover:-translate-y-1 text-center">
+                            Start Exploring
+                        </a>
+                        <a href="/register" class="px-8 py-4 bg-white/60 backdrop-blur-md border border-white/80 text-emerald-700 rounded-2xl font-bold hover:bg-white hover:shadow-[0_8px_30px_rgb(0,0,0,0.05)] transition-all transform hover:-translate-y-1 text-center">
+                            Become a Creator
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Right: SVG Animation -->
+                <div class="hidden lg:flex justify-center items-center relative h-[500px] w-full">
+                    <svg viewBox="0 0 500 500" class="w-full h-full drop-shadow-[0_20px_40px_rgba(16,185,129,0.15)]" xmlns="http://www.w3.org/2000/svg">
+                        <defs>
+                            <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" stop-color="#10b981" />
+                                <stop offset="100%" stop-color="#0f766e" />
+                            </linearGradient>
+                            <linearGradient id="grad2" x1="100%" y1="0%" x2="0%" y2="100%">
+                                <stop offset="0%" stop-color="#14b8a6" />
+                                <stop offset="100%" stop-color="#047857" />
+                            </linearGradient>
+                            <linearGradient id="grad3" x1="0%" y1="100%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.6"/>
+                                <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.3"/>
+                            </linearGradient>
+                            <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                                <feGaussianBlur stdDeviation="15" result="blur" />
+                                <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                            </filter>
+                            <filter id="glass-shadow">
+                                <feDropShadow dx="0" dy="15" stdDeviation="15" flood-color="#000" flood-opacity="0.08"/>
+                            </filter>
+                        </defs>
+                        
+                        <!-- Back glowing orb -->
+                        <circle cx="250" cy="250" r="160" fill="url(#grad3)" class="animate-pulse-slow" filter="url(#glow)"/>
+                        
+                        <!-- Bottom UI Card -->
+                        <g class="animate-float-slow">
+                            <rect x="90" y="270" width="220" height="130" rx="20" fill="rgba(255,255,255,0.85)" stroke="rgba(255,255,255,1)" stroke-width="2" filter="url(#glass-shadow)" />
+                            <!-- Content lines -->
+                            <rect x="115" y="295" width="100" height="12" rx="6" fill="#cbd5e1" />
+                            <rect x="115" y="325" width="170" height="8" rx="4" fill="#e2e8f0" />
+                            <rect x="115" y="345" width="130" height="8" rx="4" fill="#e2e8f0" />
+                            <!-- Action button indicator -->
+                            <circle cx="280" cy="355" r="14" fill="#f43f5e" />
+                            <path d="M276 355 L280 359 L285 352" stroke="white" stroke-width="2" fill="none" />
+                        </g>
+
+                        <!-- Middle UI Card (Featured) -->
+                        <g class="animate-float-medium">
+                            <rect x="170" y="140" width="260" height="160" rx="20" fill="rgba(255,255,255,0.9)" stroke="rgba(255,255,255,1)" stroke-width="2" filter="url(#glass-shadow)" />
+                            <rect x="195" y="165" width="160" height="18" rx="9" fill="url(#grad1)" />
+                            <rect x="195" y="205" width="210" height="10" rx="5" fill="#e2e8f0" />
+                            <rect x="195" y="225" width="190" height="10" rx="5" fill="#e2e8f0" />
+                            <rect x="195" y="245" width="120" height="10" rx="5" fill="#e2e8f0" />
+                            <circle cx="400" cy="174" r="10" fill="#38bdf8" />
+                        </g>
+
+                        <!-- Top Media Card -->
+                        <g class="animate-float-fast">
+                            <rect x="110" y="40" width="170" height="150" rx="20" fill="url(#grad2)" filter="url(#glass-shadow)" />
+                            <circle cx="195" cy="115" r="35" fill="rgba(255,255,255,0.2)" />
+                            <path d="M110 160 Q150 110 195 135 T280 110 L280 190 L110 190 Z" fill="rgba(255,255,255,0.3)" />
+                        </g>
+                        
+                        <!-- Data Flow Connectors -->
+                        <path d="M210 270 C210 210, 190 220, 190 150" fill="none" stroke="#10b981" stroke-width="4" stroke-dasharray="8 8" class="animate-data-flow" />
+                        <path d="M300 270 C350 250, 360 190, 300 150" fill="none" stroke="#0ea5e9" stroke-width="3" stroke-dasharray="6 6" class="animate-data-flow" />
+                    </svg>
+                </div>
+                
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Content Grid -->
+    <div id="explore" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 relative z-10">
+        <div class="flex flex-col lg:flex-row gap-12">
+            
+            <!-- Left Sidebar (Categories) -->
+            <div class="w-full lg:w-1/4">
+                <div class="sticky top-24 bg-white/40 backdrop-blur-2xl rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6">
+                    <h3 class="text-xs font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center">
+                        <svg class="w-4 h-4 mr-2 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path></svg>
+                        Top Categories
+                    </h3>
+                    <ul class="space-y-3">
+                        {categories.length > 0 ? categories.map((cat: any) => (
+                            <li>
+                                <a href={`/category/${cat._id}`} class="group flex items-center px-4 py-3 text-sm font-bold rounded-xl text-slate-700 bg-white/60 hover:bg-white hover:text-emerald-700 transition-all shadow-sm border border-white/80 hover:shadow-md">
+                                    <span class="truncate">{cat.name}</span>
+                                    <svg class="w-4 h-4 ml-auto text-slate-400 group-hover:text-emerald-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                                </a>
+                            </li>
+                        )) : (
+                            <p class="text-sm text-slate-500 italic">No categories found.</p>
+                        )}
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Right Content (Blogs) -->
+            <div class="w-full lg:w-3/4">
+                <div class="flex items-center mb-8">
+                    <h2 class="text-3xl font-black text-slate-800">Featured Blogs</h2>
+                    <div class="flex-grow h-px bg-slate-200/60 ml-6"></div>
+                </div>
+                
+                {blogs.length > 0 ? (
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                        {blogs.map((blog: any) => (
+                            <div class="bg-white/40 backdrop-blur-2xl rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/80 p-8 hover:bg-white/60 hover:shadow-[0_12px_40px_rgb(0,0,0,0.08)] transition-all hover:-translate-y-1 group">
+                                <div class="mb-4">
+                                    <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-black tracking-wide bg-emerald-50 text-emerald-700 border border-emerald-100 mb-4">
+                                        {blog.category_id ? blog.category_id.name : 'Uncategorized'}
+                                    </span>
+                                    <h3 class="text-2xl font-black text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight">
+                                        <a href={`/blog/${blog._id}`}>{blog.name}</a>
+                                    </h3>
+                                </div>
+                                <p class="text-slate-600 mb-8 font-medium leading-relaxed">{blog.tagline}</p>
+                                <div class="flex items-center justify-between text-sm mt-auto pt-4 border-t border-slate-200/50">
+                                    <div class="flex items-center">
+                                        <div class="w-8 h-8 rounded-full bg-gradient-to-br from-teal-400 to-emerald-500 flex items-center justify-center text-white font-bold text-xs mr-3 shadow-sm">
+                                            {blog.owner_id ? blog.owner_id.username.charAt(0).toUpperCase() : '?'}
+                                        </div>
+                                        <div class="font-bold text-slate-700">
+                                            {blog.owner_id ? blog.owner_id.username : 'Unknown'}
+                                        </div>
+                                    </div>
+                                    <a href={`/blog/${blog._id}`} class="text-emerald-600 font-bold group-hover:text-emerald-500 flex items-center">
+                                        Read
+                                        <svg class="w-4 h-4 ml-1 transform group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+                                    </a>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div class="text-center py-20 bg-white/40 backdrop-blur-2xl rounded-3xl border border-white/80 border-dashed shadow-sm">
+                        <svg class="mx-auto h-12 w-12 text-slate-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+                        </svg>
+                        <h3 class="text-lg font-black text-slate-800">No blogs yet</h3>
+                        <p class="mt-2 text-slate-500 font-medium">The database is currently empty.</p>
+                    </div>
+                )}
+            </div>
+
+        </div>
+    </div>
+</Layout>
+
+<style>
+    @keyframes floatSlow {
+        0%, 100% { transform: translateY(0) rotate(0deg); }
+        50% { transform: translateY(-12px) rotate(-1deg); }
+    }
+    @keyframes floatMedium {
+        0%, 100% { transform: translateY(0) rotate(0deg); }
+        50% { transform: translateY(-18px) rotate(1deg); }
+    }
+    @keyframes floatFast {
+        0%, 100% { transform: translateY(0) rotate(0deg); }
+        50% { transform: translateY(-25px) rotate(2deg); }
+    }
+    @keyframes pulseSlow {
+        0%, 100% { transform: scale(1); opacity: 0.6; }
+        50% { transform: scale(1.05); opacity: 0.8; }
+    }
+    @keyframes dataFlow {
+        from { stroke-dashoffset: 24; }
+        to { stroke-dashoffset: 0; }
+    }
+    
+    .animate-float-slow { animation: floatSlow 7s ease-in-out infinite; transform-origin: center; }
+    .animate-float-medium { animation: floatMedium 5s ease-in-out infinite; transform-origin: center; }
+    .animate-float-fast { animation: floatFast 6s ease-in-out infinite; transform-origin: center; }
+    .animate-pulse-slow { animation: pulseSlow 4s ease-in-out infinite; transform-origin: center; }
+    .animate-data-flow { animation: dataFlow 1s linear infinite; }
+</style>

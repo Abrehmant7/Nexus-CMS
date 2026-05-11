@@ -1,0 +1,124 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import connectDB from '../../lib/db.js';
+import { Category } from '../../models/Category.js';
+import { Blog } from '../../models/Blog.js';
+import { Post } from '../../models/Post.js';
+import { User } from '../../models/User.js';
+import mongoose from 'mongoose';
+
+const { id } = Astro.params;
+
+await connectDB();
+
+let category = null;
+let subcategories = [];
+let blogs = [];
+let recentPosts = [];
+
+try {
+    if (mongoose.Types.ObjectId.isValid(id)) {
+        category = await Category.findById(id).lean().exec();
+        if (category) {
+            subcategories = await Category.find({ parent_id: id }).lean().exec();
+            blogs = await Blog.find({ category_id: id }).populate('owner_id').lean().exec();
+            
+            const blogIds = blogs.map(b => b._id);
+            recentPosts = await Post.find({ blog_id: { $in: blogIds } })
+                                   .sort({ createdAt: -1 })
+                                   .limit(10)
+                                   .populate('blog_id')
+                                   .lean().exec();
+        }
+    }
+} catch (e) {
+    console.error("Error fetching category details:", e);
+}
+
+if (!category) {
+    return Astro.redirect('/404');
+}
+---
+
+<Layout title={`${category.name} | NexusCMS`}>
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        
+        <!-- Category Header -->
+        <div class="mb-12 border-b border-slate-200 pb-8">
+            <h1 class="text-4xl font-extrabold text-slate-900 mb-4">{category.name}</h1>
+            <div class="flex items-center space-x-4">
+                <a href="/" class="text-sm text-emerald-600 hover:text-emerald-700">&larr; Back to Home</a>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-12">
+            <!-- Main Content (Blogs & Posts) -->
+            <div class="lg:col-span-2 space-y-12">
+                <section>
+                    <h2 class="text-2xl font-bold text-slate-900 mb-6">Blogs in {category.name}</h2>
+                    {blogs.length > 0 ? (
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                            {blogs.map((blog: any) => (
+                                <a href={`/blog/${blog._id}`} class="block p-6 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-emerald-300 transition-all">
+                                    <h3 class="text-lg font-semibold text-slate-900 mb-2">{blog.name}</h3>
+                                    <p class="text-slate-600 text-sm mb-4 line-clamp-2">{blog.tagline}</p>
+                                    <div class="text-xs text-slate-500">By {blog.owner_id?.username || 'Unknown'}</div>
+                                </a>
+                            ))}
+                        </div>
+                    ) : (
+                        <p class="text-slate-500 italic">No blogs created in this category yet.</p>
+                    )}
+                </section>
+
+                <section>
+                    <h2 class="text-2xl font-bold text-slate-900 mb-6">Recent Posts</h2>
+                    {recentPosts.length > 0 ? (
+                        <div class="space-y-4">
+                            {recentPosts.map((post: any) => (
+                                <div class="p-6 bg-white rounded-xl border border-slate-200">
+                                    <div class="flex items-center justify-between mb-2">
+                                        <span class="text-xs font-semibold uppercase tracking-wider text-teal-600">{post.post_type}</span>
+                                        <span class="text-xs text-slate-400">{new Date(post.createdAt || Date.now()).toLocaleDateString()}</span>
+                                    </div>
+                                    <h3 class="text-xl font-bold text-slate-900 mb-2">
+                                        <a href={`/post/${post._id}`} class="hover:text-emerald-600 transition-colors">
+                                            {post.text_content?.headline || "Untitled Post"}
+                                        </a>
+                                    </h3>
+                                    <p class="text-slate-600 text-sm mb-4 line-clamp-2">{post.text_content?.body || "Multimedia content available."}</p>
+                                    <div class="text-xs font-medium text-slate-500">
+                                        Posted in <a href={`/blog/${post.blog_id?._id}`} class="text-emerald-600 hover:underline">{post.blog_id?.name || 'Unknown Blog'}</a>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p class="text-slate-500 italic">No posts published in this category yet.</p>
+                    )}
+                </section>
+            </div>
+
+            <!-- Sidebar (Subcategories) -->
+            <div>
+                <div class="bg-slate-50 rounded-2xl p-6 border border-slate-200">
+                    <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">Subcategories</h3>
+                    {subcategories.length > 0 ? (
+                        <ul class="space-y-2">
+                            {subcategories.map((sub: any) => (
+                                <li>
+                                    <a href={`/category/${sub._id}`} class="flex items-center justify-between px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 transition-colors">
+                                        <span>{sub.name}</span>
+                                        <span>&rarr;</span>
+                                    </a>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p class="text-sm text-slate-500 italic">No subcategories.</p>
+                    )}
+                </div>
+            </div>
+        </div>
+    </div>
+</Layout>

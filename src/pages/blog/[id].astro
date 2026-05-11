@@ -1,0 +1,109 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import connectDB from '../../lib/db.js';
+import { Blog } from '../../models/Blog.js';
+import { Post } from '../../models/Post.js';
+import { Category } from '../../models/Category.js';
+import { User } from '../../models/User.js';
+import { Tag } from '../../models/Tag.js';
+import mongoose from 'mongoose';
+
+const { id } = Astro.params;
+
+await connectDB();
+
+let blog = null;
+let posts = [];
+
+try {
+    if (mongoose.Types.ObjectId.isValid(id)) {
+        blog = await Blog.findById(id).populate('owner_id category_id').lean().exec();
+        if (blog) {
+            posts = await Post.find({ blog_id: id })
+                              .sort({ createdAt: -1 })
+                              .populate('tag_ids')
+                              .lean().exec();
+        }
+    }
+} catch (e) {
+    console.error("Error fetching blog details:", e);
+}
+
+if (!blog) {
+    return Astro.redirect('/404');
+}
+---
+
+<Layout title={`${blog.name} | NexusCMS`}>
+    <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        
+        <!-- Blog Header -->
+        <div class="bg-gradient-to-br from-emerald-600 to-teal-800 rounded-3xl p-8 sm:p-12 text-white shadow-xl mb-12 relative overflow-hidden">
+            <!-- Decorative circles -->
+            <div class="absolute top-0 right-0 -mt-20 -mr-20 w-64 h-64 bg-white opacity-10 rounded-full blur-2xl"></div>
+            <div class="absolute bottom-0 left-0 -mb-20 -ml-20 w-48 h-48 bg-teal-300 opacity-20 rounded-full blur-xl"></div>
+            
+            <div class="relative z-10">
+                <a href={blog.category_id ? `/category/${blog.category_id._id}` : '#'} class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-white/20 text-white backdrop-blur-sm mb-6 hover:bg-white/30 transition-colors">
+                    {blog.category_id ? blog.category_id.name : 'Uncategorized'}
+                </a>
+                <h1 class="text-4xl sm:text-5xl font-extrabold mb-4">{blog.name}</h1>
+                <p class="text-emerald-100 text-lg sm:text-xl max-w-2xl">{blog.tagline}</p>
+                <div class="mt-8 flex items-center">
+                    <div class="w-10 h-10 rounded-full bg-emerald-300 flex items-center justify-center text-emerald-900 font-bold text-lg mr-3 shadow-inner">
+                        {blog.owner_id?.username?.charAt(0).toUpperCase() || 'U'}
+                    </div>
+                    <div class="text-sm">
+                        <p class="font-medium text-white">{blog.owner_id?.username || 'Unknown Author'}</p>
+                        <p class="text-emerald-200">Creator</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Posts List -->
+        <div>
+            <h2 class="text-2xl font-bold text-slate-900 mb-8 flex items-center">
+                <span>Published Posts</span>
+                <span class="ml-3 bg-emerald-100 text-emerald-800 text-xs py-1 px-2.5 rounded-full">{posts.length}</span>
+            </h2>
+            
+            {posts.length > 0 ? (
+                <div class="space-y-6">
+                    {posts.map((post: any) => (
+                        <article class="group relative bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200 hover:shadow-lg hover:border-emerald-300 transition-all">
+                            <div class="flex items-center justify-between mb-4">
+                                <span class="text-xs font-bold uppercase tracking-wider px-2 py-1 bg-slate-100 text-slate-600 rounded-md">
+                                    {post.post_type}
+                                </span>
+                                <time class="text-sm text-slate-400 font-medium">
+                                    {new Date(post.createdAt || Date.now()).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+                                </time>
+                            </div>
+                            <h3 class="text-2xl font-bold text-slate-900 mb-3 group-hover:text-emerald-600 transition-colors">
+                                <a href={`/post/${post._id}`}>
+                                    <span class="absolute inset-0"></span>
+                                    {post.text_content?.headline || "Untitled Post"}
+                                </a>
+                            </h3>
+                            <p class="text-slate-600 mb-6 line-clamp-3">
+                                {post.text_content?.body || "View multimedia post details."}
+                            </p>
+                            <div class="flex flex-wrap gap-2">
+                                {post.tag_ids?.map((tag: any) => (
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-800">
+                                        {tag.name}
+                                    </span>
+                                ))}
+                            </div>
+                        </article>
+                    ))}
+                </div>
+            ) : (
+                <div class="text-center py-20 bg-slate-50 rounded-2xl border border-slate-200 border-dashed">
+                    <p class="text-slate-500 font-medium">No posts have been published in this blog yet.</p>
+                </div>
+            )}
+        </div>
+    </div>
+</Layout>

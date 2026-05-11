@@ -1,0 +1,180 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import connectDB from '../../lib/db.js';
+import { User } from '../../models/User.js';
+import { Blog } from '../../models/Blog.js';
+import { Post } from '../../models/Post.js';
+import { CreatorPayout } from '../../models/CreatorPayout.js';
+
+await connectDB();
+
+// Auth Check
+const userId = Astro.cookies.get('user_id')?.value;
+if (!userId) return Astro.redirect('/login');
+const creator = await User.findById(userId).lean().exec();
+if (!creator || !creator.is_creator) return Astro.redirect('/');
+
+// Handle Payout Request
+if (Astro.request.method === 'POST') {
+    try {
+        const data = await Astro.request.formData();
+        if (data.get('action') === 'REQUEST_PAYOUT') {
+            const earnings = creator.creator_data?.total_earnings_usd || 0;
+            if (earnings > 0) {
+                // Reset earnings
+                await User.findByIdAndUpdate(creator._id, { 'creator_data.total_earnings_usd': 0 });
+                
+                // Create Payout Request
+                await CreatorPayout.create({
+                    creator_id: creator._id,
+                    amount_usd: earnings,
+                    status: 'PROCESSING',
+                    period_start: new Date(Date.now() - 30*24*60*60*1000),
+                    period_end: new Date()
+                });
+                return Astro.redirect('/creator?success=payout_requested');
+            }
+        }
+    } catch (e) {
+        console.error("Payout error", e);
+    }
+}
+
+let blogs = [];
+let recentPosts = [];
+let payouts = [];
+
+if (creator) {
+    blogs = await Blog.find({ owner_id: creator._id }).populate('category_id').lean().exec();
+    const blogIds = blogs.map(b => b._id);
+    recentPosts = await Post.find({ blog_id: { $in: blogIds } }).sort({ createdAt: -1 }).limit(5).populate('blog_id').lean().exec();
+    payouts = await CreatorPayout.find({ creator_id: creator._id }).sort({ period_end: -1 }).lean().exec();
+}
+---
+
+<Layout title="Creator Dashboard | NexusCMS">
+    <div class="font-sans relative z-10">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+            
+            <div class="flex flex-col md:flex-row md:items-center justify-between mb-12 gap-6">
+                <div>
+                    <h1 class="text-4xl md:text-5xl font-black bg-clip-text text-transparent bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-800 tracking-tight drop-shadow-sm mb-2">
+                        Creator Hub
+                    </h1>
+                    <p class="text-slate-600 font-medium">Manage your empire, {creator.username}.</p>
+                </div>
+                <a href="/creator/new-post" class="inline-flex items-center justify-center bg-white/60 backdrop-blur-md border border-white/80 text-emerald-700 px-6 py-3 rounded-xl font-bold hover:bg-emerald-600 hover:text-white transition-all shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-[0_8px_30px_rgb(16,185,129,0.2)] transform hover:-translate-y-0.5">
+                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                    New Post
+                </a>
+            </div>
+
+            {creator ? (
+                <div>
+                    <!-- Stats Row (Glassmorphism Light) -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+                        <div class="bg-white/40 backdrop-blur-2xl p-8 rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] flex flex-col justify-center items-center text-center hover:bg-white/60 transition-colors group relative">
+                            <div class="text-slate-500 font-bold mb-2 uppercase tracking-widest text-xs group-hover:text-emerald-600 transition-colors">Total Earnings</div>
+                            <div class="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-emerald-600 to-emerald-900 mb-4">${creator.creator_data?.total_earnings_usd?.toFixed(2) || '0.00'}</div>
+                            
+                            {(creator.creator_data?.total_earnings_usd || 0) > 0 && (
+                                <form method="POST">
+                                    <input type="hidden" name="action" value="REQUEST_PAYOUT" />
+                                    <button type="submit" class="text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl shadow-sm hover:shadow-[0_4px_14px_rgba(16,185,129,0.4)] transition-all">
+                                        Request Payout
+                                    </button>
+                                </form>
+                            )}
+                            
+                            {Astro.url.searchParams.get('success') === 'payout_requested' && (
+                                <div class="absolute top-2 right-2 text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
+                                    Requested!
+                                </div>
+                            )}
+                        </div>
+                        <div class="bg-white/40 backdrop-blur-2xl p-8 rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] flex flex-col justify-center items-center text-center hover:bg-white/60 transition-colors group">
+                            <div class="text-slate-500 font-bold mb-2 uppercase tracking-widest text-xs group-hover:text-teal-600 transition-colors">Active Blogs</div>
+                            <div class="text-5xl font-black text-slate-800">{blogs.length}</div>
+                        </div>
+                        <div class="bg-white/40 backdrop-blur-2xl p-8 rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] flex flex-col justify-center items-center text-center hover:bg-white/60 transition-colors group">
+                            <div class="text-slate-500 font-bold mb-2 uppercase tracking-widest text-xs group-hover:text-blue-600 transition-colors">Pen Name</div>
+                            <div class="text-3xl font-black text-slate-800 mt-2">{creator.creator_data?.pen_name || creator.username}</div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <!-- My Blogs -->
+                        <div class="bg-white/40 backdrop-blur-2xl rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-8">
+                            <div class="flex justify-between items-center mb-8">
+                                <h2 class="text-2xl font-black text-slate-800 flex items-center">
+                                    <svg class="w-6 h-6 mr-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"></path></svg>
+                                    My Blogs
+                                </h2>
+                                <a href="/creator/new-blog" class="text-xs font-bold text-emerald-700 bg-white px-4 py-2 rounded-xl shadow-sm hover:shadow-md hover:text-emerald-600 transition-all border border-emerald-100">
+                                    + New Blog
+                                </a>
+                            </div>
+                            
+                            {blogs.length > 0 ? (
+                                <div class="space-y-4">
+                                    {blogs.map((blog: any) => (
+                                        <div class="group flex flex-col sm:flex-row sm:items-center justify-between p-5 bg-white/60 hover:bg-white rounded-2xl border border-white/80 shadow-sm hover:shadow-md transition-all gap-4">
+                                            <div>
+                                                <a href={`/blog/${blog._id}`} class="font-bold text-lg text-slate-800 group-hover:text-emerald-600 transition-colors">{blog.name}</a>
+                                                <div class="text-xs font-bold text-slate-500 uppercase tracking-wide mt-1.5 flex items-center">
+                                                    <span class="w-2 h-2 rounded-full bg-emerald-400 mr-2"></span>
+                                                    {blog.category_id?.name || 'Uncategorized'}
+                                                </div>
+                                            </div>
+                                            <div class="flex space-x-3">
+                                                <a href={`/creator/edit-blog/${blog._id}`} class="text-xs font-bold text-slate-600 bg-slate-50 px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 hover:text-slate-900 transition-all text-center">Edit</a>
+                                                <a href={`/creator/new-post?blog_id=${blog._id}`} class="text-xs font-bold text-white bg-emerald-600 px-4 py-2 rounded-xl hover:bg-emerald-500 hover:shadow-[0_4px_14px_rgba(16,185,129,0.4)] transition-all text-center">Post</a>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div class="text-center py-12 bg-white/40 border border-slate-200 border-dashed rounded-2xl">
+                                    <p class="text-slate-500 font-medium">You haven't created any blogs yet.</p>
+                                </div>
+                            )}
+                        </div>
+
+                        <!-- Recent Payouts -->
+                        <div class="bg-white/40 backdrop-blur-2xl rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-8">
+                            <h2 class="text-2xl font-black text-slate-800 mb-8 flex items-center">
+                                <svg class="w-6 h-6 mr-3 text-teal-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                Payout History
+                            </h2>
+                            {payouts.length > 0 ? (
+                                <div class="space-y-4">
+                                    {payouts.map((payout: any) => (
+                                        <div class="flex justify-between items-center p-5 bg-white/60 hover:bg-white rounded-2xl border border-white/80 shadow-sm transition-all">
+                                            <div>
+                                                <div class="font-black text-xl text-slate-800">${payout.amount_usd.toFixed(2)}</div>
+                                                <div class="text-xs font-medium text-slate-500 mt-1">{new Date(payout.period_start).toLocaleDateString()} - {new Date(payout.period_end).toLocaleDateString()}</div>
+                                            </div>
+                                            <span class={`px-3 py-1.5 text-xs font-black rounded-lg border shadow-sm ${payout.status === 'PAID' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-amber-50 text-amber-600 border-amber-200'}`}>
+                                                {payout.status}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div class="text-center py-12 bg-white/40 border border-slate-200 border-dashed rounded-2xl">
+                                    <p class="text-slate-500 font-medium">No payouts found yet.</p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                </div>
+            ) : (
+                <div class="text-center py-20 bg-white/40 backdrop-blur-2xl rounded-3xl border border-white/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)]">
+                    <h2 class="text-3xl font-black text-slate-800 mb-3">Access Denied</h2>
+                    <p class="text-slate-500 font-medium">You must be registered as a Creator to view this dashboard.</p>
+                </div>
+            )}
+        </div>
+    </div>
+</Layout>

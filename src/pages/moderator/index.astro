@@ -1,0 +1,170 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import connectDB from '../../lib/db.js';
+import { User } from '../../models/User.js';
+import { ModerationAction } from '../../models/ModerationAction.js';
+import { Post } from '../../models/Post.js';
+import { Comment } from '../../models/Comment.js';
+
+await connectDB();
+
+// Auth Check
+const userId = Astro.cookies.get('user_id')?.value;
+if (!userId) return Astro.redirect('/login');
+let mod = await User.findById(userId).lean().exec();
+if (!mod || !mod.is_moderator) return Astro.redirect('/');
+
+// Handle moderation POST actions
+let alertMsg = '';
+if (Astro.request.method === 'POST') {
+    try {
+        const data = await Astro.request.formData();
+        const actionType = data.get('action_type');
+        const targetType = data.get('target_type');
+        const targetId = data.get('target_id');
+        const reason = data.get('reason');
+
+        if (actionType && targetType && targetId) {
+            // Log the moderation action
+            await ModerationAction.create({
+                moderator_id: mod._id,
+                target_id: targetId,
+                action_type: actionType,
+                reason: reason || 'Violation of terms'
+            });
+
+            // If DELETE, actually delete the content
+            if (actionType === 'DELETE') {
+                if (targetType === 'POST') await Post.findByIdAndDelete(targetId);
+                if (targetType === 'COMMENT') await Comment.findByIdAndDelete(targetId);
+            }
+            alertMsg = `Successfully applied ${actionType} on ${targetType}.`;
+        }
+    } catch (e: any) {
+        alertMsg = "Error: " + e.message;
+    }
+}
+
+// Fetch Data for Dashboard
+const modActions = await ModerationAction.find().sort({ createdAt: -1 }).limit(10).lean().exec();
+const recentPosts = await Post.find().sort({ createdAt: -1 }).limit(5).populate('blog_id').lean().exec();
+const recentComments = await Comment.find().sort({ createdAt: -1 }).limit(5).populate('author_id').lean().exec();
+---
+
+<Layout title="Moderator Portal | NexusCMS">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div class="flex items-center justify-between mb-8">
+            <h1 class="text-3xl font-extrabold text-slate-900">Mod Portal</h1>
+            <div class="bg-rose-100 text-rose-800 px-4 py-2 rounded-xl text-sm font-bold flex items-center shadow-sm border border-rose-200">
+                <span class="w-2 h-2 rounded-full bg-rose-500 mr-2 animate-pulse"></span>
+                Level {mod.moderator_data?.access_level || 1} Clearance
+            </div>
+        </div>
+
+        {alertMsg && (
+            <div class={`p-4 rounded-xl border mb-8 ${alertMsg.startsWith('Error') ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>
+                {alertMsg}
+            </div>
+        )}
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <!-- Left Column: Content Queue -->
+            <div class="lg:col-span-2 space-y-8">
+                
+                <!-- Posts Queue -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                    <h2 class="text-xl font-bold text-slate-900 mb-6 flex items-center">
+                        Recent Posts
+                        <span class="ml-3 text-xs bg-slate-100 text-slate-600 py-1 px-2.5 rounded-full">{recentPosts.length}</span>
+                    </h2>
+                    
+                    <div class="space-y-4">
+                        {recentPosts.length > 0 ? recentPosts.map((post: any) => (
+                            <div class="flex flex-col sm:flex-row sm:items-start justify-between p-4 bg-slate-50 rounded-xl border border-slate-100 gap-4">
+                                <div class="flex-grow">
+                                    <div class="flex items-center space-x-2 mb-1">
+                                        <span class="text-[10px] font-black bg-slate-200 text-slate-600 px-2 py-0.5 rounded uppercase tracking-wider">{post.post_type}</span>
+                                        <span class="text-xs text-slate-400">{new Date(post.createdAt || Date.now()).toLocaleDateString()}</span>
+                                    </div>
+                                    <h3 class="font-bold text-slate-900 line-clamp-1">{post.text_content?.headline || post.multimedia_content?.url || 'Untitled'}</h3>
+                                    <p class="text-xs text-slate-500 mt-1 line-clamp-2">{post.text_content?.body || 'Multimedia content attached.'}</p>
+                                </div>
+                                <div class="flex-shrink-0 flex items-center space-x-2 mt-2 sm:mt-0">
+                                    <a href={`/post/${post._id}`} target="_blank" class="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">View</a>
+                                    <form method="POST" onsubmit="return confirm('Delete this post?');" class="m-0 flex items-center">
+                                        <input type="hidden" name="action_type" value="DELETE" />
+                                        <input type="hidden" name="target_type" value="POST" />
+                                        <input type="hidden" name="target_id" value={post._id.toString()} />
+                                        <input type="hidden" name="reason" value="Inappropriate content" />
+                                        <button type="submit" class="px-4 py-2 text-xs font-bold text-white bg-rose-600 border border-rose-700 rounded-lg hover:bg-rose-700 transition-colors shadow-sm">Delete</button>
+                                    </form>
+                                </div>
+                            </div>
+                        )) : <p class="text-sm text-slate-500 italic">No posts to review.</p>}
+                    </div>
+                </div>
+
+                <!-- Comments Queue -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                    <h2 class="text-xl font-bold text-slate-900 mb-6 flex items-center">
+                        Recent Comments
+                        <span class="ml-3 text-xs bg-slate-100 text-slate-600 py-1 px-2.5 rounded-full">{recentComments.length}</span>
+                    </h2>
+                    
+                    <div class="space-y-4">
+                        {recentComments.length > 0 ? recentComments.map((comment: any) => (
+                            <div class="flex flex-col sm:flex-row sm:items-start justify-between p-4 bg-slate-50 rounded-xl border border-slate-100 gap-4">
+                                <div class="flex-grow">
+                                    <div class="text-xs text-slate-400 mb-1">{new Date(comment.createdAt || Date.now()).toLocaleDateString()}</div>
+                                    <p class="text-sm text-slate-700 italic border-l-2 border-slate-300 pl-3">"{comment.content}"</p>
+                                </div>
+                                <div class="flex-shrink-0 mt-2 sm:mt-0 flex items-center space-x-2">
+                                    <form method="POST" class="m-0 flex items-center">
+                                        <input type="hidden" name="action_type" value="WARNING" />
+                                        <input type="hidden" name="target_type" value="COMMENT" />
+                                        <input type="hidden" name="target_id" value={comment._id.toString()} />
+                                        <button type="submit" class="px-4 py-2 text-xs font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors shadow-sm">Warn User</button>
+                                    </form>
+                                    <form method="POST" onsubmit="return confirm('Delete this comment?');" class="m-0 flex items-center">
+                                        <input type="hidden" name="action_type" value="DELETE" />
+                                        <input type="hidden" name="target_type" value="COMMENT" />
+                                        <input type="hidden" name="target_id" value={comment._id.toString()} />
+                                        <button type="submit" class="px-4 py-2 text-xs font-bold text-white bg-rose-600 border border-rose-700 rounded-lg hover:bg-rose-700 transition-colors shadow-sm">Delete</button>
+                                    </form>
+                                </div>
+                            </div>
+                        )) : <p class="text-sm text-slate-500 italic">No comments to review.</p>}
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Right Column: Audit Log -->
+            <div>
+                <div class="bg-slate-900 rounded-2xl shadow-xl border border-slate-800 p-6 text-white sticky top-24">
+                    <h2 class="text-lg font-bold text-emerald-400 mb-6 flex items-center tracking-wide uppercase">
+                        <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                        Audit Log
+                    </h2>
+                    
+                    <div class="space-y-5">
+                        {modActions.length > 0 ? modActions.map((action: any) => (
+                            <div class="relative pl-4 border-l border-slate-700">
+                                <div class="absolute w-2 h-2 bg-emerald-500 rounded-full -left-[4.5px] top-1.5"></div>
+                                <div class="text-xs text-slate-400 mb-1">{new Date(action.createdAt || Date.now()).toLocaleString()}</div>
+                                <div class="text-sm font-semibold">
+                                    <span class={action.action_type === 'DELETE' ? 'text-rose-400' : 'text-amber-400'}>{action.action_type}</span> action taken.
+                                </div>
+                                <div class="text-xs text-slate-500 mt-1">Reason: {action.reason}</div>
+                            </div>
+                        )) : (
+                            <div class="text-slate-500 text-sm italic">System logs are clean.</div>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</Layout>

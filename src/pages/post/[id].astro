@@ -1,0 +1,326 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import CommentNode from '../../components/CommentNode.astro';
+import connectDB from '../../lib/db.js';
+import { Post } from '../../models/Post.js';
+import { Comment } from '../../models/Comment.js';
+import { Reaction } from '../../models/Reaction.js';
+import { User } from '../../models/User.js';
+import { Tag } from '../../models/Tag.js';
+import { Blog } from '../../models/Blog.js';
+import { PaymentTransaction } from '../../models/PaymentTransaction.js';
+import mongoose from 'mongoose';
+
+const { id } = Astro.params;
+
+await connectDB();
+
+let post = null;
+let comments = [];
+let reactions = [];
+
+try {
+    if (mongoose.Types.ObjectId.isValid(id)) {
+        post = await Post.findById(id).populate('blog_id').lean().exec();
+    }
+} catch (e) {
+    console.error("Error fetching post", e);
+}
+
+if (!post) {
+    return Astro.redirect('/404');
+}
+
+// Fetch current user
+const userId = Astro.cookies.get('user_id')?.value;
+let currentUser = null;
+if (userId) {
+    currentUser = await User.findById(userId).lean().exec();
+}
+
+// Handle new comment submission
+if (Astro.request.method === 'POST') {
+    try {
+        if (!currentUser) return Astro.redirect('/login');
+        
+        const data = await Astro.request.formData();
+        const form_action = data.get('form_action')?.toString();
+        
+        if (form_action === 'REACT') {
+            const reaction_type = data.get('reaction_type')?.toString();
+            if (reaction_type) {
+                const existingReaction = await Reaction.findOne({
+                    user_id: currentUser._id,
+                    target_id: post._id,
+                    target_type: 'POST',
+                    type: reaction_type
+                });
+                
+                if (existingReaction) {
+                    await Reaction.findByIdAndDelete(existingReaction._id);
+                } else {
+                    await Reaction.create({
+                        user_id: currentUser._id,
+                        target_id: post._id,
+                        target_type: 'POST',
+                        type: reaction_type
+                    });
+                }
+            }
+            return Astro.redirect(`/post/${id}`);
+        }
+        
+        if (form_action === 'TIP') {
+            const amount = parseFloat(data.get('amount')?.toString() || '0');
+            if (amount > 0 && currentUser.wallet_balance_usd >= amount) {
+                // ACID Operation Simulation: Deduct from sender
+                await User.findByIdAndUpdate(currentUser._id, { $inc: { wallet_balance_usd: -amount } });
+                
+                // Add to payee (Blog Owner)
+                const payeeId = post.blog_id?.owner_id;
+                if (payeeId) {
+                    await User.findByIdAndUpdate(payeeId, { $inc: { 'creator_data.total_earnings_usd': amount } });
+                }
+
+                // Create Transaction Ledger record
+                await PaymentTransaction.create({
+                    sender_id: currentUser._id,
+                    receiver_id: payeeId || currentUser._id,
+                    post_id: post._id,
+                    amount_usd: amount,
+                    status: 'COMPLETED'
+                });
+
+                return Astro.redirect(`/post/${id}?tipped=${amount}`);
+            } else {
+                return Astro.redirect(`/post/${id}?error=insufficient_funds`);
+            }
+        }
+        
+        const content = data.get('content')?.toString();
+        const reply_to_id = data.get('reply_to_id')?.toString();
+        
+        if (content) {
+            await Comment.create({
+                post_id: post._id,
+                author_id: currentUser._id,
+                content,
+                reply_to_id: reply_to_id || null
+            });
+            
+            // Redirect back to the same post to show the new comment
+            return Astro.redirect(`/post/${id}`);
+        }
+    } catch (e) {
+        console.error("Error processing POST request", e);
+    }
+}
+
+try {
+    if (mongoose.Types.ObjectId.isValid(id)) {
+        if (post) {
+            comments = await Comment.find({ post_id: id }).populate('author_id').lean().exec();
+            reactions = await Reaction.find({ target_id: id, target_type: 'POST' }).lean().exec();
+        }
+    }
+} catch (e) {
+    console.error("Error fetching post details:", e);
+}
+
+// Calculate reaction counts (Union Polymorphism handling)
+const reactionCounts = reactions.reduce((acc: any, r: any) => {
+    acc[r.type] = (acc[r.type] || 0) + 1;
+    return acc;
+}, {});
+
+// Determine if current user reacted
+let userReactions: Record<string, boolean> = {};
+if (currentUser) {
+    const userReacts = reactions.filter((r: any) => r.user_id.toString() === currentUser._id.toString());
+    userReactions = userReacts.reduce((acc: any, r: any) => ({ ...acc, [r.type]: true }), {});
+}
+
+// Prepare comment tree (Recursion handling)
+const rootComments = comments.filter((c: any) => !c.reply_to_id);
+const allCommentsMap: Record<string, any[]> = {};
+comments.forEach((c: any) => {
+    if (c.reply_to_id) {
+        const parentId = c.reply_to_id.toString();
+        if (!allCommentsMap[parentId]) allCommentsMap[parentId] = [];
+        allCommentsMap[parentId].push(c);
+    }
+});
+---
+
+<Layout title={`${post.text_content?.headline || 'Multimedia Post'} | NexusCMS`}>
+    <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        
+        <!-- Post Header -->
+        <div class="mb-8">
+            <div class="flex justify-between items-center mb-6">
+                <a href={`/blog/${post.blog_id?._id}`} class="text-sm font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center transition-colors">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                    Back to {post.blog_id?.name || 'Blog'}
+                </a>
+                <a href={`/creator/edit-post/${post._id}`} class="text-xs font-bold text-slate-500 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition-colors flex items-center">
+                    <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                    Edit Post
+                </a>
+            </div>
+            
+            <div class="flex items-center space-x-3 mb-5">
+                <span class="px-2.5 py-1 rounded-md text-xs font-black bg-slate-900 text-white uppercase tracking-wider shadow-sm">
+                    {post.post_type}
+                </span>
+                <span class="text-slate-400 text-sm font-medium flex items-center">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    {new Date(post.createdAt || Date.now()).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                </span>
+            </div>
+            
+            <h1 class="text-4xl sm:text-5xl md:text-6xl font-extrabold text-slate-900 leading-tight mb-6 tracking-tight">
+                {post.post_type === 'TEXT' ? post.text_content?.headline : "Multimedia Post"}
+            </h1>
+            
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between border-y border-slate-200 py-5 mb-10 gap-4">
+                <div class="flex items-center">
+                    <div class="w-12 h-12 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-800 font-black text-xl mr-4 shadow-inner">
+                        {post.author_summary?.name?.charAt(0) || 'U'}
+                    </div>
+                    <div>
+                        <p class="text-base font-bold text-slate-900">{post.author_summary?.name || 'Unknown Author'}</p>
+                        <p class="text-xs font-semibold text-emerald-600 uppercase tracking-wider mt-0.5">Content Creator</p>
+                    </div>
+                </div>
+                
+                <!-- Reactions summary (Union Polymorphism) -->
+                <div class="flex space-x-2">
+                    <form method="POST" class="m-0">
+                        <input type="hidden" name="form_action" value="REACT" />
+                        <input type="hidden" name="reaction_type" value="HEART" />
+                        <button type="submit" class={`flex items-center hover:text-rose-500 border hover:border-rose-200 px-3 py-1.5 rounded-full text-sm font-bold transition-all shadow-sm ${userReactions['HEART'] ? 'text-rose-500 border-rose-200 bg-rose-50' : 'text-slate-600 bg-white border-slate-200'}`}>
+                            <span class="mr-1.5 text-lg">❤️</span> {reactionCounts['HEART'] || 0}
+                        </button>
+                    </form>
+                    <form method="POST" class="m-0">
+                        <input type="hidden" name="form_action" value="REACT" />
+                        <input type="hidden" name="reaction_type" value="LIKE" />
+                        <button type="submit" class={`flex items-center hover:text-blue-500 border hover:border-blue-200 px-3 py-1.5 rounded-full text-sm font-bold transition-all shadow-sm ${userReactions['LIKE'] ? 'text-blue-500 border-blue-200 bg-blue-50' : 'text-slate-600 bg-white border-slate-200'}`}>
+                            <span class="mr-1.5 text-lg">👍</span> {reactionCounts['LIKE'] || 0}
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Post Body (Disjoint Subtyping handling) -->
+        <div class="prose prose-lg prose-emerald max-w-none mb-12 text-slate-700 leading-relaxed">
+            {post.post_type === 'TEXT' ? (
+                <div>
+                    <p class="text-xl leading-relaxed text-slate-800 font-medium">{post.text_content?.body}</p>
+                    <div class="mt-10 pt-4 border-t border-slate-100 text-sm font-semibold text-slate-400">
+                        Words: {post.text_content?.word_count || 0}
+                    </div>
+                </div>
+            ) : (
+                <div class="bg-slate-900 rounded-3xl aspect-video flex items-center justify-center text-white relative overflow-hidden shadow-2xl border border-slate-800">
+                    <!-- Fake Video Player -->
+                    <div class="absolute inset-0 bg-gradient-to-t from-emerald-900/60 to-transparent"></div>
+                    <div class="relative z-10 text-center">
+                        <div class="w-20 h-20 bg-emerald-500 rounded-full flex items-center justify-center mx-auto mb-6 cursor-pointer hover:bg-emerald-400 transition-colors shadow-lg shadow-emerald-500/50 hover:scale-105 transform duration-200">
+                            <svg class="w-10 h-10 text-white ml-1.5" fill="currentColor" viewBox="0 0 20 20"><path d="M4 4l12 6-12 6z"></path></svg>
+                        </div>
+                        <p class="font-bold text-lg">{post.multimedia_content?.url || 'Video.mp4'}</p>
+                        <p class="text-sm text-emerald-200 mt-2 font-medium">Format: {post.multimedia_content?.format || 'MP4'} • {post.multimedia_content?.duration_seconds || 0}s</p>
+                    </div>
+                </div>
+            )}
+        </div>
+
+        <!-- Tags -->
+        {post.tag_ids && post.tag_ids.length > 0 && (
+            <div class="flex flex-wrap gap-2 mb-16 pb-16 border-b border-slate-200">
+                <span class="text-sm font-bold text-slate-400 mr-2 py-1">Filed under:</span>
+                {post.tag_ids.map((tag: any) => (
+                    <a href="#" class="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 text-sm font-bold hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer">
+                        {tag.name}
+                    </a>
+                ))}
+            </div>
+        )}
+
+        <!-- Support Creator Widget (Payments) -->
+        {currentUser && currentUser._id.toString() !== post.blog_id?.owner_id?.toString() && (
+            <div class="bg-white/40 backdrop-blur-2xl rounded-3xl border border-white/80 p-8 shadow-[0_8px_30px_rgb(0,0,0,0.04)] mb-16 text-center">
+                <h3 class="text-2xl font-black text-slate-800 mb-2 flex items-center justify-center">
+                    <svg class="w-6 h-6 mr-2 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    Support the Creator
+                </h3>
+                <p class="text-slate-500 font-medium mb-6">Enjoyed this post? Send a tip directly to {post.author_summary?.name || 'the author'}. Your wallet balance: <span class="font-black text-emerald-600">${currentUser.wallet_balance_usd?.toFixed(2) || '0.00'}</span></p>
+                
+                <form method="POST" class="flex flex-wrap justify-center gap-4">
+                    <input type="hidden" name="form_action" value="TIP" />
+                    <button type="submit" name="amount" value="5" class="px-6 py-3 bg-white/60 hover:bg-white border border-slate-200/50 hover:border-emerald-200 rounded-xl font-bold text-slate-700 hover:text-emerald-700 transition-all shadow-sm hover:shadow-md hover:-translate-y-0.5">
+                        ☕ Tip $5
+                    </button>
+                    <button type="submit" name="amount" value="10" class="px-6 py-3 bg-white/60 hover:bg-white border border-slate-200/50 hover:border-emerald-200 rounded-xl font-bold text-slate-700 hover:text-emerald-700 transition-all shadow-sm hover:shadow-md hover:-translate-y-0.5">
+                        🚀 Tip $10
+                    </button>
+                    <button type="submit" name="amount" value="25" class="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 rounded-xl font-bold text-white transition-all shadow-sm hover:shadow-[0_4px_14px_rgba(16,185,129,0.4)] hover:-translate-y-0.5">
+                        💎 Tip $25
+                    </button>
+                </form>
+                
+                {Astro.url.searchParams.get('tipped') && (
+                    <div class="mt-6 inline-flex items-center px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-bold shadow-sm">
+                        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                        Successfully tipped ${Astro.url.searchParams.get('tipped')}! Thank you!
+                    </div>
+                )}
+                {Astro.url.searchParams.get('error') === 'insufficient_funds' && (
+                    <div class="mt-6 inline-flex items-center px-4 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm font-bold shadow-sm">
+                        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        Insufficient funds in your wallet.
+                    </div>
+                )}
+            </div>
+        )}
+
+        <!-- Threaded Comments (Recursion) -->
+        <div id="comments" class="bg-slate-50 rounded-3xl border border-slate-200 p-6 sm:p-10 shadow-sm">
+            <h3 class="text-xl font-bold text-slate-900 mb-6">Discussion ({comments.length})</h3>
+                
+            {currentUser ? (
+                <!-- Comment Form -->
+                <form method="POST" class="mb-10">
+                    <div class="mb-4">
+                        <label for="content" class="sr-only">Your comment</label>
+                        <textarea id="content" name="content" rows="3" required class="w-full border border-slate-300 rounded-xl p-4 text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition-shadow" placeholder="Share your thoughts..."></textarea>
+                    </div>
+                    <div class="flex justify-end">
+                        <button type="submit" class="bg-slate-900 text-white px-6 py-2.5 rounded-xl font-bold hover:bg-emerald-600 transition-colors shadow-sm">
+                            Post Comment
+                        </button>
+                    </div>
+                </form>
+            ) : (
+                <div class="mb-10 p-6 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                    <p class="text-slate-600 mb-3">Join the discussion</p>
+                    <a href="/login" class="inline-block bg-slate-900 text-white px-6 py-2 rounded-xl font-bold hover:bg-emerald-600 transition-colors shadow-sm">Log in to Comment</a>
+                </div>
+            )}
+
+            <!-- Comment Tree -->
+            <div class="space-y-6">
+                {rootComments.length > 0 ? rootComments.map((comment: any) => (
+                    <CommentNode comment={comment} allCommentsMap={allCommentsMap} />
+                )) : (
+                    <div class="text-center py-12 bg-white rounded-2xl border border-slate-200 border-dashed">
+                        <svg class="mx-auto h-12 w-12 text-slate-300 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a1.994 1.994 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z"></path></svg>
+                        <p class="text-slate-500 font-medium">No comments yet. Start the conversation!</p>
+                    </div>
+                )}
+            </div>
+        </div>
+    </div>
+</Layout>
